@@ -7,7 +7,7 @@ from google import genai
 from google.genai import types
 from llama_index.core import Document, Settings, VectorStoreIndex
 from llama_index.core.node_parser import SentenceSplitter
-from llama_index.embeddings.huggingface import GoogleGenAIEmbedding
+from llama_index.embeddings.google_genai import GoogleGenAIEmbedding
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 if not GEMINI_API_KEY:
