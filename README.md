@@ -25,3 +25,43 @@ math-tutor-merzlyak/
 ├── requirements.txt      # Залежності Python для локального запуску та деплою на Render
 ├── parsed_texts/         # Очищені тексти підручників А. Г. Мерзляка (10 та 11 класи) у форматі .jsonl
 └── README.md             # Документація проєкту
+```
+
+## 🚀 Швидкий старт
+
+1. Клонуйте репозиторій:
+```bash
+git clone [https://github.com/Ilona160/math-tutor-merzlyak.git](https://github.com/Ilona160/math-tutor-merzlyak.git)
+cd math-tutor-merzlyak
+```
+
+2. Встановіть залежності:
+```bash
+pip install -r requirements.txt
+```
+
+3. Задайте змінну середовища з ключем Google Gemini API:
+```bash
+# Linux / macOS
+export GEMINI_API_KEY="ваш_api_ключ"
+
+# Windows (PowerShell)
+$env:GEMINI_API_KEY="ваш_api_ключ"
+```
+
+4. Запустіть застосунок:
+```bash
+python app.py
+```
+
+## 📊 Параметри та результати роботи системи
+| Параметр / Метрика | Значення |
+| :--- | :--- |
+| База знань | Підручники «Математика (алгебра і початки аналізу та геометрія)», 10 та 11 класи (А. Г. Мерзляк) |
+| Модель ембедингів | `intfloat/multilingual-e5-small` (розмірність вектора — 384) |
+| Параметри чанкінгу | `chunk_size = 450` токенів, `chunk_overlap = 60` токенів |
+| Кількість релевантних фрагментів (`top_k`) | 2 джерела на запит |
+| Формат цитування | Назва підручника, номер сторінки, `similarity score` та фрагмент тексту |
+
+## 👤 Автор
+**Ілона Моря** — [GitHub](https://github.com/Ilona160)
