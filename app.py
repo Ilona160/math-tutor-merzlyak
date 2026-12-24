@@ -22,8 +22,9 @@ FALLBACK_MODEL = "gemini-3.5-flash-lite"
 
 Settings.llm = None
 Settings.embed_model = GoogleGenAIEmbedding(
-    model_name="text-embedding-004",
+    model_name="text-embedding-001",
     api_key=os.environ.get("GEMINI_API_KEY"),
+    embed_batch_size=100,
 )
 
 LATEX_CMD_RE = re.compile(
