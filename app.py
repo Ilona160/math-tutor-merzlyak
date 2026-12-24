@@ -241,20 +241,20 @@ def _call_gemini(contents):
         temperature=0.3,
         max_output_tokens=1536,
     )
-    try:
-        return client.models.generate_content(
-            model=PRIMARY_MODEL,
-            contents=contents,
-            config=config,
-        )
-    except Exception as exc:
-        if "429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc):
+    for model_name in (PRIMARY_MODEL, FALLBACK_MODEL):
+        try:
             return client.models.generate_content(
-                model=FALLBACK_MODEL,
+                model=model_name,
                 contents=contents,
                 config=config,
             )
-        raise
+        except Exception as exc:
+            err = str(exc)
+            if any(code in err for code in ("429", "503", "500", "RESOURCE_EXHAUSTED", "UNAVAILABLE")):
+                print(f"Модель {model_name} тимчасово недоступна ({err[:80]}), пробую наступну...", flush=True)
+                continue
+            raise
+    raise RuntimeError("Обидві моделі Gemini тимчасово перевантажені. Спробуйте надіслати запит ще раз за кілька секунд.")
 
 
 def generator(prompt, history):
