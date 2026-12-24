@@ -15,7 +15,7 @@
 ## 🛠️ Технології
 - **Мова та середовище:** Python 3.10+
 - **LLM та оркестрація RAG:** Google Gemini API (`google-genai`), LlamaIndex (`llama-index-core`)
-- **Векторні ембединги:** HuggingFace (`intfloat/multilingual-e5-small`), `sentence-transformers`, PyTorch (CPU)
+- **Векторні ембединги:** Google Gemini API (`text-embedding-004`), `llama-index-embeddings-google-genai`
 - **Інтерфейс та деплой:** Gradio, Render
 
 ## 📁 Структура проєкту
@@ -58,7 +58,7 @@ python app.py
 | Параметр / Метрика | Значення |
 | :--- | :--- |
 | База знань | Підручники «Математика (алгебра і початки аналізу та геометрія)», 10 та 11 класи (А. Г. Мерзляк) |
-| Модель ембедингів | `intfloat/multilingual-e5-small` (розмірність вектора — 384) |
+| Модель ембедингів | `text-embedding-004` (Google Gemini API, розмірність вектора — 768) |
 | Параметри чанкінгу | `chunk_size = 450` токенів, `chunk_overlap = 60` токенів |
 | Кількість релевантних фрагментів (`top_k`) | 2 джерела на запит |
 | Формат цитування | Назва підручника, номер сторінки, `similarity score` та фрагмент тексту |
