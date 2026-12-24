@@ -1,11 +1,18 @@
 import os
 import re
 import json
+import time
 from pathlib import Path
 import gradio as gr
 from google import genai
 from google.genai import types
-from llama_index.core import Document, Settings, VectorStoreIndex
+from llama_index.core import (
+    Document,
+    Settings,
+    StorageContext,
+    VectorStoreIndex,
+    load_index_from_storage,
+)
 from llama_index.core.node_parser import SentenceSplitter
 from llama_index.embeddings.google_genai import GoogleGenAIEmbedding
 
@@ -58,6 +65,7 @@ RAG_SYSTEM_ADDON = (
 
 BASE_DIR = Path(__file__).resolve().parent
 JSON_DIR = BASE_DIR / "parsed_texts"
+STORAGE_DIR = BASE_DIR / "storage"
 
 
 def _extract_text(content) -> str:
@@ -92,7 +100,8 @@ def format_book_title(file_stem: str) -> str:
     grade = "11 клас" if "11" in lower else ("10 клас" if "10" in lower else "10–11 класи")
     return f"Математика (алгебра і початки аналізу та геометрія), {grade} (А. Г. Мерзляк)"
 
-def load_rag_retriever(json_dir: Path, top_k: int = 2):
+
+def load_rag_retriever(json_dir: Path, storage_dir: Path, top_k: int = 2):
     if not json_dir.exists():
         raise FileNotFoundError(f"Папку з текстами підручників не знайдено: {json_dir}")
 
@@ -126,11 +135,38 @@ def load_rag_retriever(json_dir: Path, top_k: int = 2):
 
     splitter = SentenceSplitter(chunk_size=450, chunk_overlap=60)
     nodes = splitter.get_nodes_from_documents(documents)
-    index = VectorStoreIndex(nodes, show_progress=True)
+
+    # Завантажуємо вже збережений прогрес, якщо він є
+    if storage_dir.exists() and any(storage_dir.iterdir()):
+        storage_context = StorageContext.from_defaults(persist_dir=str(storage_dir))
+        index = load_index_from_storage(storage_context)
+        indexed_count = len(index.docstore.docs)
+        if indexed_count >= len(nodes):
+            return index.as_retriever(similarity_top_k=top_k)
+        print(f"Продовжую індексацію з {indexed_count}/{len(nodes)}...")
+    else:
+        index = None
+        indexed_count = 0
+
+    # Обробляємо по 45 чанків (~20K токенів) з паузою 65 сек, щоб не перевищити 100 RPM і 30K TPM
+    batch_size = 45
+    for start in range(indexed_count, len(nodes), batch_size):
+        if start > 0:
+            print(f"Пауза 65 сек перед наступним пакетом ({start}/{len(nodes)})...")
+            time.sleep(65)
+        batch = nodes[start : start + batch_size]
+        if index is None:
+            index = VectorStoreIndex(batch, show_progress=True)
+        else:
+            index.insert_nodes(batch, show_progress=True)
+        # Зберігаємо прогрес у storage/ після кожного пакета
+        index.storage_context.persist(persist_dir=str(storage_dir))
+
+    print(f"Готово! Усі {len(nodes)} чанків збережено в {storage_dir}")
     return index.as_retriever(similarity_top_k=top_k)
 
 
-retriever = load_rag_retriever(JSON_DIR, top_k=2)
+retriever = load_rag_retriever(JSON_DIR, STORAGE_DIR, top_k=2)
 
 
 def build_rag_context(prompt: str, top_k: int = 2):
