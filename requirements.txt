@@ -1,7 +1,4 @@
---extra-index-url https://download.pytorch.org/whl/cpu
-torch
-llama-index-core
-llama-index-embeddings-huggingface
 gradio
 google-genai
-sentence-transformers
+llama-index-core
+llama-index-embeddings-google-genai

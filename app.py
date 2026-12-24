@@ -7,7 +7,7 @@ from google import genai
 from google.genai import types
 from llama_index.core import Document, Settings, VectorStoreIndex
 from llama_index.core.node_parser import SentenceSplitter
-from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+from llama_index.embeddings.huggingface import GoogleGenAIEmbedding
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 if not GEMINI_API_KEY:
@@ -21,10 +21,9 @@ PRIMARY_MODEL = "gemini-3.1-flash-lite"
 FALLBACK_MODEL = "gemini-3.5-flash-lite"
 
 Settings.llm = None
-Settings.embed_model = HuggingFaceEmbedding(
-    model_name="intfloat/multilingual-e5-small",
-    device="cpu",
-    embed_batch_size=64,
+Settings.embed_model = GoogleGenAIEmbedding(
+    model_name="text-embedding-004",
+    api_key=os.environ.get("GEMINI_API_KEY"),
 )
 
 LATEX_CMD_RE = re.compile(
