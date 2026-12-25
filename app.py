@@ -24,8 +24,8 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 if not GEMINI_API_KEY:
     raise RuntimeError("Не знайдено змінну середовища GEMINI_API_KEY.")
 
-PRIMARY_MODEL = "gemini-2.5-flash"
-FALLBACK_MODEL = "gemini-2.5-flash-lite"
+PRIMARY_MODEL = "gemini-3.1-flash-lite"
+FALLBACK_MODEL = "gemini-3.5-flash"
 
 client = genai.Client(api_key=GEMINI_API_KEY)
 Settings.llm = None
@@ -242,7 +242,7 @@ def generator(prompt, history):
 
 
 with gr.Blocks(fill_height=True, title="Репетитор з математики · А. Г. Мерзляк") as demo:
-    gr.Markdown("## Репетитор з математики (Gemini 2.5 Flash · А. Г. Мерзляк)")
+    gr.Markdown("## Репетитор з математики (Gemini 3.1 Flash · А. Г. Мерзляк)")
     chatbot = gr.Chatbot(
         latex_delimiters=[
             {"left": "$", "right": "$", "display": False},
