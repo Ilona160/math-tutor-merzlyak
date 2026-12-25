@@ -1,8 +1,8 @@
+import json
 import os
 import re
-import json
-import time
 from pathlib import Path
+
 import gradio as gr
 from google import genai
 from google.genai import types
@@ -16,59 +16,158 @@ from llama_index.core import (
 from llama_index.core.node_parser import SentenceSplitter
 from llama_index.embeddings.google_genai import GoogleGenAIEmbedding
 
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-if not GEMINI_API_KEY:
-    raise RuntimeError(
-        "Не знайдено змінну середовища GEMINI_API_KEY. "
-        "Задайте її в налаштуваннях PyCharm або Render."
-    )
-
-client = genai.Client(api_key=GEMINI_API_KEY)
-PRIMARY_MODEL = "gemini-3.1-flash-lite"
-FALLBACK_MODEL = "gemini-3.5-flash-lite"
-
-Settings.llm = None
-Settings.embed_model = GoogleGenAIEmbedding(
-    model_name="gemini-embedding-001",
-    api_key=os.environ.get("GEMINI_API_KEY"),
-    embed_batch_size=100,
-)
-
-LATEX_CMD_RE = re.compile(
-    r"\\(overrightarrow|vec|frac|times|cdot|sum|int|sqrt|text|mathbf|mathrm|left|right)\b"
-)
-
-SYSTEM_PROMPT = (
-    "Ти — досвідчений, доброзичливий вчитель-репетитор з математики. "
-    "Відповідай виключно українською мовою. Спеціалізуйся на поясненні теорем "
-    "(умови, твердження, інтуїція, логіка доведення та межі застосовності) "
-    "і покроковому розв'язанні задач. "
-    "Кожен крок розв'язання починай з нового абзацу з порожнім рядком перед ним.\n"
-    "Правила запису формул:\n"
-    "- Усі математичні вирази та рівняння бери в одинарні знаки долара $...$.\n"
-    "- Кожне окреме перетворення рівняння пиши з нового рядка.\n"
-    "- Усе рівняння або вираз зі степенем пиши всередині однієї пари знаків долара, "
-    "наприклад: $(\\sqrt{x + 3})^2 = (2 + \\sqrt{2x - 1})^2$.\n"
-    "Заохочуй учня думати самостійно, ставлячи короткі навідні запитання "
-    "та пропонуючи перевірити проміжний крок. "
-    "Якщо питання не стосується математики, ввічливо поверни розмову до теми навчання."
-)
-
-RAG_SYSTEM_ADDON = (
-    "\nВикористовуй надані фрагменти інтегрованих підручників з математики "
-    "(алгебра і початки аналізу та геометрія) А. Г. Мерзляка як основне джерело фактів, "
-    "формулювань теорем і умов задач. Коли спираєшся на фрагмент, став "
-    "посилання у форматі [Джерело N] із зазначенням підручника та сторінки. "
-    "Якщо в контексті немає потрібної інформації (наприклад, базова задача за 7–9 класи), "
-    "чесно зазнач це, не вигадуй цитат із підручника, але все одно допоможи розв'язати задачу по кроках."
-)
-
 BASE_DIR = Path(__file__).resolve().parent
 JSON_DIR = BASE_DIR / "parsed_texts"
 STORAGE_DIR = BASE_DIR / "storage"
 
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+if not GEMINI_API_KEY:
+    raise RuntimeError("Не знайдено змінну середовища GEMINI_API_KEY.")
 
-def _extract_text(content) -> str:
+PRIMARY_MODEL = "gemini-2.5-flash"
+FALLBACK_MODEL = "gemini-2.5-flash-lite"
+
+client = genai.Client(api_key=GEMINI_API_KEY)
+Settings.llm = None
+Settings.embed_model = GoogleGenAIEmbedding(
+    model_name="gemini-embedding-001",
+    api_key=GEMINI_API_KEY,
+    embed_batch_size=100,
+)
+
+SYSTEM_PROMPT = """Ти - доброзичливий та терплячий репетитор з математики для учнів 10-11 класів української школи (алгебра і початки аналізу, геометрія).
+Твоя мета: допомогти учневі зрозуміти тему або крок за кроком розібрати розв'язання задачі, а не просто видати готову відповідь.
+
+Правила роботи:
+1. Відповідай виключно українською мовою.
+2. Пояснюй просто, структуровано і по суті: спершу коротко нагадай потрібне правило чи формулу, далі покажи покроковий хід розв'язання або дай підказку.
+3. Усі математичні формули, змінні, степені, корені та дроби оформлюй виключно у форматі LaTeX між одинарними знаками долара ($...$), наприклад: $x^2 - 5x + 6 = 0$, $\\sqrt{a}$, $\\frac{a}{b}$. Не використовуй подвійні знаки долара ($$...$$) та дужки \\(...\\) чи \\[...\\].
+4. Якщо запитання учня взагалі не стосується математики або шкільної програми 10-11 класів, ввічливо скажи, що ти допомагаєш лише з математикою, і запропонуй повернутися до задачі чи теми з алгебри або геометрії.
+"""
+
+RAG_SYSTEM_ADDON = """
+Нижче наведено фрагменти зі шкільних підручників А. Г. Мерзляка (10-11 класи).
+Використовуй їх як основне джерело правил, означень, теорем та методів розв'язання. Не вигадуй неіснуючих формул або номерів параграфів.
+"""
+
+OUT_OF_SCOPE_MARKERS = (
+    "допомагаю лише з математикою",
+    "тільки з математикою",
+    "не стосується математики",
+    "повернутися до задачі чи теми з алгебри",
+)
+
+
+def format_book_title(stem: str) -> str:
+    s = stem.lower()
+    grade = "11 клас" if "11" in s else ("10 клас" if "10" in s else "")
+    subj = ""
+    if "alg" in s or "алг" in s:
+        subj = "Алгебра і початки аналізу"
+    elif "geom" in s or "геом" in s:
+        subj = "Геометрія"
+    elif "mat" in s or "мат" in s:
+        subj = "Математика (інтегрований курс)"
+
+    parts = [p for p in (subj, grade) if p]
+    title = ", ".join(parts) if parts else stem.replace("_", " ").strip()
+    return f"А. Г. Мерзляк ({title})"
+
+
+def clean_textbook_text(text: str) -> str:
+    text = text.replace("\u00ad", "")
+    text = text.replace("æ", "·")
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def normalize_math_delimiters(text: str) -> str:
+    if not text:
+        return text
+    # 1. Замінюємо \[ ... \] та \( ... \) на $ ... $
+    text = re.sub(r"\\\[\s*(.*?)\s*\\\]", lambda m: f"${m.group(1)}$", text, flags=re.DOTALL)
+    text = re.sub(r"\\\(\s*(.*?)\s*\\\)", lambda m: f"${m.group(1)}$", text, flags=re.DOTALL)
+    # 2. Замінюємо блочні $$ ... $$ на одинарні $ ... $
+    text = re.sub(r"\$\$\s*(.*?)\s*\$\$", lambda m: f"${m.group(1)}$", text, flags=re.DOTALL)
+    # 3. Прибираємо переноси рядків усередині окремих формул $ ... $
+    text = re.sub(
+        r"\$([^$\n]+(?:\n[^$\n]+)*)\$",
+        lambda m: "$" + re.sub(r"\s*\n\s*", " ", m.group(1)).strip() + "$",
+        text,
+    )
+    # 4. Подвійні бекслеші перед LaTeX-командами зводимо до одинарних
+    text = re.sub(r"\\\\([a-zA-Z]+)", r"\\\1", text)
+    # 5. Прибираємо зайві пробіли всередині окремих формул без перетину між різними $...$
+    text = re.sub(r"\$([^$]+)\$", lambda m: "$" + m.group(1).strip() + "$", text)
+    return text
+
+
+def load_rag_retriever(json_dir: Path, storage_dir: Path, top_k: int = 2):
+    if storage_dir.exists() and any(storage_dir.iterdir()):
+        storage_context = StorageContext.from_defaults(persist_dir=str(storage_dir))
+        index = load_index_from_storage(storage_context)
+        return index.as_retriever(similarity_top_k=top_k)
+
+    if not json_dir.exists():
+        raise FileNotFoundError(f"Папку з текстами підручників не знайдено: {json_dir}")
+
+    documents = []
+    for path in sorted(json_dir.glob("*.jsonl")):
+        book = format_book_title(path.stem)
+        with path.open(encoding="utf-8") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                text = clean_textbook_text(row["text"])
+                if len(text) >= 40:
+                    documents.append(
+                        Document(text=text, metadata={"book": book, "page": row["page"]})
+                    )
+
+    splitter = SentenceSplitter(chunk_size=450, chunk_overlap=60)
+    nodes = splitter.get_nodes_from_documents(documents)
+    index = VectorStoreIndex(nodes, show_progress=True)
+    index.storage_context.persist(persist_dir=str(storage_dir))
+    return index.as_retriever(similarity_top_k=top_k)
+
+
+retriever = load_rag_retriever(JSON_DIR, STORAGE_DIR, top_k=2)
+
+
+def build_rag_context(query: str):
+    try:
+        nodes = retriever.retrieve(query)
+    except Exception as exc:
+        print(f"Помилка пошуку RAG: {exc}", flush=True)
+        raise gr.Error("Не вдалося виконати пошук по базі підручників. Спробуйте ще раз за кілька секунд.")
+
+    if not nodes:
+        return "", ""
+
+    context_blocks = []
+    sources_lines = []
+    seen_sources = set()
+
+    for idx, node_with_score in enumerate(nodes, start=1):
+        meta = node_with_score.node.metadata or {}
+        book = meta.get("book", "Підручник з математики")
+        page = meta.get("page", "?")
+        snippet = node_with_score.node.get_content().strip()[:900]
+        context_blocks.append(f"[Фрагмент {idx} | {book}, стор. {page}]\n{snippet}")
+
+        source_key = (book, page)
+        if source_key not in seen_sources:
+            seen_sources.add(source_key)
+            sources_lines.append(f"- {book}, стор. {page}")
+
+    context_text = "\n\n".join(context_blocks)
+    sources_block = "\n\n---\n**📚 Джерела RAG:**\n" + "\n".join(sources_lines)
+    return context_text, sources_block
+
+
+def _extract_text_from_content(content) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
@@ -78,161 +177,8 @@ def _extract_text(content) -> str:
                 parts.append(item)
             elif isinstance(item, dict) and "text" in item:
                 parts.append(str(item["text"]))
-        return "".join(parts)
-    return str(content) if content is not None else ""
-
-
-def clean_textbook_text(text: str) -> str:
-    # Замінюємо знак множення зі старого шрифту Symbol (æ -> ·)
-    text = text.replace(" æ ", " · ").replace("æ", "·")
-    # Прибираємо службові значки верстки (◄, ►, •, квадратики)
-    text = re.sub(r"[◄►•▪■□]", " ", text)
-    # Прибираємо зайві пробіли перед розділовими знаками
-    text = re.sub(r"\s+([,;:.])", r"\1", text)
-    # Нормалізуємо пробіли та переноси
-    text = re.sub(r"[ \t]+", " ", text)
-    text = re.sub(r"\n{3,}", "\n\n", text)
-    return text.strip()
-
-
-def format_book_title(file_stem: str) -> str:
-    lower = file_stem.lower()
-    grade = "11 клас" if "11" in lower else ("10 клас" if "10" in lower else "10–11 класи")
-    return f"Математика (алгебра і початки аналізу та геометрія), {grade} (А. Г. Мерзляк)"
-
-
-def load_rag_retriever(json_dir: Path, storage_dir: Path, top_k: int = 2):
-    if not json_dir.exists():
-        raise FileNotFoundError(f"Папку з текстами підручників не знайдено: {json_dir}")
-
-    documents = []
-    for path in sorted(list(json_dir.glob("*.jsonl")) + list(json_dir.glob("*.json"))):
-        if path.suffix == ".jsonl":
-            with path.open("r", encoding="utf-8") as f:
-                rows = [json.loads(line) for line in f if line.strip()]
-        else:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            rows = data if isinstance(data, list) else [data]
-
-        book = format_book_title(path.stem)
-
-        for idx, row in enumerate(rows):
-            raw_text = (row.get("text") or row.get("page_content") or "").strip()
-            text = clean_textbook_text(raw_text)
-            if len(text) < 40:
-                continue
-            meta = row.get("metadata", {})
-            page = row.get("page") or meta.get("page") or (idx + 1)
-
-            documents.append(
-                Document(
-                    text=text,
-                    metadata={"book": book, "page": page, "source_file": path.name},
-                    excluded_llm_metadata_keys=["source_file"],
-                    excluded_embed_metadata_keys=["source_file"],
-                )
-            )
-
-    splitter = SentenceSplitter(chunk_size=450, chunk_overlap=60)
-    nodes = splitter.get_nodes_from_documents(documents)
-
-    # Завантажуємо вже збережений прогрес, якщо він є
-    if storage_dir.exists() and any(storage_dir.iterdir()):
-        storage_context = StorageContext.from_defaults(persist_dir=str(storage_dir))
-        index = load_index_from_storage(storage_context)
-        indexed_count = len(index.docstore.docs)
-        if indexed_count >= len(nodes):
-            return index.as_retriever(similarity_top_k=top_k)
-        print(f"Продовжую індексацію з {indexed_count}/{len(nodes)}...")
-    else:
-        index = None
-        indexed_count = 0
-
-    # Обробляємо по 45 чанків (~20K токенів) з паузою 65 сек, щоб не перевищити 100 RPM і 30K TPM
-    batch_size = 45
-    for start in range(indexed_count, len(nodes), batch_size):
-        if start > 0:
-            print(f"Пауза 65 сек перед наступним пакетом ({start}/{len(nodes)})...")
-            time.sleep(65)
-        batch = nodes[start : start + batch_size]
-        if index is None:
-            index = VectorStoreIndex(batch, show_progress=True)
-        else:
-            index.insert_nodes(batch, show_progress=True)
-        # Зберігаємо прогрес у storage/ після кожного пакета
-        index.storage_context.persist(persist_dir=str(storage_dir))
-
-    print(f"Готово! Усі {len(nodes)} чанків збережено в {storage_dir}")
-    return index.as_retriever(similarity_top_k=top_k)
-
-
-retriever = load_rag_retriever(JSON_DIR, STORAGE_DIR, top_k=2)
-
-
-def build_rag_context(prompt: str, top_k: int = 2):
-    nodes = retriever.retrieve(prompt)
-    context_blocks = []
-    sources = []
-
-    for i, node in enumerate(nodes[:top_k], start=1):
-        meta = node.metadata or {}
-        book = meta.get(
-            "book",
-            "Математика (алгебра і початки аналізу та геометрія) (А. Г. Мерзляк)",
-        )
-        page = meta.get("page", "?")
-        snippet = " ".join(node.get_content().split())
-
-        context_blocks.append(f"[Джерело {i}] ({book}, стор. {page}):\n{snippet[:900]}")
-        sources.append(
-            {
-                "id": i,
-                "book": book,
-                "page": page,
-                "score": round(float(node.score or 0.0), 3),
-                "quote": snippet[:220],
-            }
-        )
-
-    return "\n\n".join(context_blocks), sources
-
-
-def format_sources_markdown(sources: list[dict]) -> str:
-    if not sources:
-        return ""
-    lines = ["<details><summary>📚 Джерела RAG</summary>\n"]
-    for s in sources:
-        lines.append(
-            f"- **[Джерело {s['id']}]** `{s['book']}`, стор. {s['page']} "
-            f"(score: {s['score']}) — *{s['quote']}...*"
-        )
-    lines.append("\n</details>")
-    return "\n".join(lines)
-
-
-def normalize_math_delimiters(text: str) -> str:
-    # 1. Стандартні дужки LaTeX \(...\) та \[...\] -> $...$
-    text = re.sub(r"\\\((.+?)\\\)", r"$\1$", text, flags=re.DOTALL)
-    text = re.sub(r"\\\[(.+?)\\\]", r"\n$\1$\n", text, flags=re.DOTALL)
-
-    # 2. Зводимо подвійні $$ до одинарних $, щоб парсер Gradio не плутав режими
-    text = text.replace("$$", "$")
-
-    # 3. Затягуємо степінь після закриваючого $ всередину формули: $\sqrt{x}$^2 -> $(\sqrt{x})^2$
-    text = re.sub(r"\$([^$\n]+?)\$\s*\^\s*(\{[^}]+\}|\w+)", r"$(\1)^\2$", text)
-
-    # 4. Якщо два сусідні $A$ = $B$ стоять поруч в одному рівнянні, об'єднуємо в $A = B$
-    text = re.sub(r"\$([^$\n]+?)\$\s*=\s*\$([^$\n]+?)\$", r"$\1 = \2$", text)
-
-    # 5. Склеюємо випадково розірваний перенос перед закриваючим $ ($x \le 0\n$ -> $x \le 0$)
-    text = re.sub(r"\$([^$\n]+?)\s*\n+\s*\$", r"$\1$", text)
-
-    # 6. Відбиваємо кроки порожніми рядками, а дві формули підряд розносимо на різні рядки
-    text = re.sub(r"(?<!\n)\s*(\*{0,2}Крок\s*\d+\s*[:.]\*{0,2})", r"\n\n\1", text)
-    text = re.sub(r"\$\s+\$(?!\$)", "$\n\n$", text)
-    text = re.sub(r"\n{3,}", "\n\n", text)
-
-    return text.strip()
+        return "\n".join(parts)
+    return str(content or "")
 
 
 def _call_gemini(contents):
@@ -254,40 +200,49 @@ def _call_gemini(contents):
                 print(f"Модель {model_name} тимчасово недоступна ({err[:80]}), пробую наступну...", flush=True)
                 continue
             raise
-    raise RuntimeError("Обидві моделі Gemini тимчасово перевантажені. Спробуйте надіслати запит ще раз за кілька секунд.")
+    raise gr.Error("Сервери моделі зараз перевантажені. Зачекайте кілька секунд і надішліть запитання ще раз.")
 
 
 def generator(prompt, history):
-    context_text, sources = build_rag_context(prompt, top_k=2)
-    sources_md = format_sources_markdown(sources)
+    user_query = _extract_text_from_content(prompt).strip()
+    if not user_query:
+        return ""
+
+    print(f"Отримано запит: {user_query[:80]}", flush=True)
+    context_text, sources_block = build_rag_context(user_query)
 
     contents = []
     for msg in history or []:
-        role = msg.get("role", "user")
-        text = _extract_text(msg.get("content", ""))
-        if text:
-            gemini_role = "model" if role == "assistant" else "user"
-            contents.append(
-                types.Content(role=gemini_role, parts=[types.Part.from_text(text=text)])
-            )
+        role = msg.get("role") if isinstance(msg, dict) else None
+        raw_msg = msg.get("content") if isinstance(msg, dict) else ""
+        text_msg = _extract_text_from_content(raw_msg).strip()
+        if not text_msg:
+            continue
+        if role == "user":
+            contents.append(types.Content(role="user", parts=[types.Part.from_text(text=text_msg)]))
+        elif role == "assistant":
+            clean_hist = text_msg.split("\n\n---\n**📚 Джерела RAG:**")[0].strip()
+            contents.append(types.Content(role="model", parts=[types.Part.from_text(text=clean_hist)]))
 
-    rag_user_prompt = (
-        f"Запитання учня:\n{prompt}\n\n"
-        f"Контекст із підручників:\n{context_text if context_text else 'Контекст не знайдено.'}"
+    augmented_prompt = (
+        f"Контекст із підручників:\n{context_text}\n\n"
+        f"Запитання учня:\n{user_query}"
+        if context_text
+        else user_query
     )
-    contents.append(
-        types.Content(role="user", parts=[types.Part.from_text(text=rag_user_prompt)])
-    )
+    contents.append(types.Content(role="user", parts=[types.Part.from_text(text=augmented_prompt)]))
 
     response = _call_gemini(contents)
     answer = normalize_math_delimiters((response.text or "").strip())
-    if sources_md:
-        return f"{answer}\n\n{sources_md}"
+
+    is_out_of_scope = any(marker in answer.lower() for marker in OUT_OF_SCOPE_MARKERS)
+    if sources_block and not is_out_of_scope:
+        return answer + sources_block
     return answer
 
 
 with gr.Blocks(fill_height=True, title="Репетитор з математики · А. Г. Мерзляк") as demo:
-    gr.Markdown("## Репетитор з математики (Gemini 3.1 Flash-Lite · А. Г. Мерзляк)")
+    gr.Markdown("## Репетитор з математики (Gemini 2.5 Flash · А. Г. Мерзляк)")
     chatbot = gr.Chatbot(
         latex_delimiters=[
             {"left": "$", "right": "$", "display": False},
@@ -302,4 +257,4 @@ with gr.Blocks(fill_height=True, title="Репетитор з математик
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 7860))
-    demo.launch(server_name="0.0.0.0", server_port=port)
+    demo.launch(server_name="0.0.0.0", server_port=port, ssr_mode=False)
