@@ -242,7 +242,7 @@ def generator(prompt, history):
 
 
 with gr.Blocks(fill_height=True, title="Репетитор з математики · А. Г. Мерзляк") as demo:
-    gr.Markdown("## Репетитор з математики (Gemini 3.1 Flash · А. Г. Мерзляк)")
+    gr.Markdown("## Репетитор з математики (Gemini 3.1 Flash-Lite · А. Г. Мерзляк)")
     chatbot = gr.Chatbot(
         latex_delimiters=[
             {"left": "$", "right": "$", "display": False},
