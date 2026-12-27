@@ -3,6 +3,7 @@ import json
 import os
 import re
 import time
+import unicodedata
 from pathlib import Path
 
 import gradio as gr
@@ -147,7 +148,7 @@ def load_rag_index(json_dir: Path, storage_dir: Path):
         if start > 0:
             print(f"Пауза 65 сек перед наступним пакетом ({start}/{len(nodes)})...", flush=True)
             time.sleep(65)
-        batch = nodes[start : start + batch_size]
+        batch = nodes[start: start + batch_size]
         if index is None:
             index = VectorStoreIndex(batch, show_progress=True)
         else:
@@ -165,6 +166,62 @@ def get_rag_index():
         _index = load_rag_index(JSON_DIR, STORAGE_DIR)
         gc.collect()
     return _index
+
+
+def _is_readable(line: str) -> bool:
+    """Чи схожий рядок на звичайний текст, а не на уламок формули чи колонтитул."""
+    if "\ufffd" in line or line.startswith("§"):
+        return False
+    # Колонтитули капітеллю: «ВПрАВи для ПОВтОрення»
+    if re.search(r"[а-яіїєґ][А-ЯІЇЄҐ]", line):
+        return False
+    letters = re.findall(r"[а-яіїєґА-ЯІЇЄҐ]", line)
+    visible = re.sub(r"\s", "", line)
+    return bool(re.search(r"[а-яіїєґА-ЯІЇЄҐ]{3}", line)) and len(letters) / len(visible) >= 0.6
+
+
+def make_quote(text: str, limit: int = 260) -> str:
+    """Повертає з фрагмента найдовший суцільний шматок читабельного тексту."""
+    # М'які переноси з PDF
+    text = re.sub("\xad\\s*", "", text)
+    runs, current = [], []
+    for line in text.split("\n"):
+        # Прибираємо службові символи, які залишилися після читання PDF
+        line = "".join(" " if unicodedata.category(c) in ("Cc", "Co") else c for c in line)
+        line = " ".join(line.split())
+        if _is_readable(line):
+            current.append(line)
+        elif current:
+            runs.append(current)
+            current = []
+    if current:
+        runs.append(current)
+
+    best = max(("\n".join(run) for run in runs), key=len, default="")
+    # Склеюємо перенесені слова: «гори-\nзонту» -> «горизонту»
+    best = re.sub(r"(?<=[а-яіїєґ’])-\s*\n\s*(?=[а-яіїєґ])", "", best)
+    best = " ".join(best.split())
+
+    # Якщо шматок починається з середини речення, переходимо до наступного
+    if best and best[0].islower():
+        start = re.search(r"[.?!]\s+(?=[А-ЯІЇЄҐ])", best)
+        if start and len(best) - start.end() >= 60:
+            best = best[start.end():]
+        else:
+            best = "…" + best
+
+    # Не обриваємо цитату на уламку формули
+    if best and best[-1] not in ".?!:…":
+        end = max(best.rfind(mark) for mark in (". ", "? ", "! "))
+        best = best[: end + 1] if end >= 60 else best + "…"
+
+    if len(best) < 40:
+        return ""
+    if len(best) > limit:
+        cut = best[:limit]
+        end = max(cut.rfind(". "), cut.rfind("? "), cut.rfind("! "))
+        best = cut[: end + 1] if end >= 100 else cut.rsplit(" ", 1)[0] + "…"
+    return best
 
 
 def build_rag_context(prompt: str):
@@ -199,7 +256,7 @@ def build_rag_context(prompt: str):
                 "book": book,
                 "page": page,
                 "score": round(float(node.score or 0.0), 3),
-                "quote": snippet[:220],
+                "quote": make_quote(node.get_content()),
             }
         )
 
@@ -211,11 +268,15 @@ def format_sources_markdown(sources: list[dict]) -> str:
         return ""
     lines = ["<details><summary>📚 Джерела RAG</summary>\n"]
     for s in sources:
+        # Щоб символи з підручника не сприймалися як розмітка чи формули
+        quote = re.sub(r"([*_`<>])", r"\\\1", s["quote"].replace("$", ""))
+        if not quote:
+            quote = f"Фрагмент переважно з формулами, перегляньте сторінку {s['page']} у підручнику."
         lines.append(
-            f"- **[Джерело {s['id']}]** `{s['book']}`, стор. {s['page']} "
-            f"(score: {s['score']}) — *{s['quote']}...*"
+            f"**[Джерело {s['id']}]** {s['book']}, стор. {s['page']} (score: {s['score']})\n"
         )
-    lines.append("\n</details>")
+        lines.append(f"> {quote}\n")
+    lines.append("</details>")
     return "\n".join(lines)
 
 
@@ -308,7 +369,6 @@ with gr.Blocks(fill_height=True, title="Репетитор з математик
         fn=generator,
         chatbot=chatbot,
     )
-
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 7860))
